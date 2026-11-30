@@ -120,9 +120,11 @@ const Compras = (() => {
       if (!g || !g.pagado_por_socio_id) return;
       const k = (p.numero_pago || 'pago-' + p.id) + '|' + g.pagado_por_socio_id;
       let r = por.get(k);
-      if (!r) { r = { k, folio: p.numero_pago || '', socioId: g.pagado_por_socio_id, fecha: String(p.fecha_pago || '').slice(0, 10), monto: 0, metodo: p.metodo_pago || '', referencia: p.referencia || '', partes: [] }; por.set(k, r); }
+      if (!r) { r = { k, folio: p.numero_pago || '', socioId: g.pagado_por_socio_id, fecha: String(p.fecha_pago || '').slice(0, 10), monto: 0, metodo: p.metodo_pago || '', referencia: p.referencia || '', comprobante: null, conciliado: false, partes: [] }; por.set(k, r); }
       r.monto += num(p.monto);
-      r.partes.push({ g, monto: num(p.monto) });
+      if (p.comprobante_url && !r.comprobante) r.comprobante = p.comprobante_url;
+      if (p.conciliado_at) r.conciliado = true;
+      r.partes.push({ g, monto: num(p.monto), id: p.id });
     });
     let list = [...por.values()];
     if (fPagador) list = list.filter(r => r.socioId == fPagador);
@@ -158,30 +160,170 @@ ${canEdit ? '<td class="p-2"></td>' : ''}
 <td class="p-2 hidden md:table-cell"><span class="chip chip-ind" title="${S(obras.join(', '))}">${obras.length === 1 ? S(obras[0]) : obras.length ? obras.length + ' obras' : 'Sin obra'}</span></td>
 <td class="p-2 hidden lg:table-cell"><span class="text-xs text-ink-subtle">Recibió ${S(socioNombre(r.socioId))}</span></td>
 <td class="p-2 text-right font-semibold whitespace-nowrap" title="Dinero devuelto; no se suma al total de gastos">${F(r.monto)}<div class="text-[11px] font-normal text-ink-subtle">repuesto</div></td>
-<td class="p-2 hidden sm:table-cell"><span class="text-ink-subtle">-</span></td>
+<td class="p-2 hidden sm:table-cell">${r.comprobante ? `<button type="button" class="chip chip-ind" data-comp-repo title="Ver el comprobante"><i class="ri-attachment-2" aria-hidden="true"></i> Comprobante</button>` : '<span class="text-xs text-ink-subtle">Sin comprobante</span>'}</td>
 <td class="p-2 text-center">${CHIP_REPO}</td>
-${canEdit ? `<td class="p-2 text-right whitespace-nowrap"><button type="button" class="btn-icon" data-ver-repo aria-label="Ver los gastos que cubrió la reposición ${S(r.folio)}" title="Ver gastos que cubrió"><i class="ri-eye-line" aria-hidden="true"></i></button></td>` : ''}
+${canEdit ? `<td class="p-2 text-right whitespace-nowrap"><button type="button" class="btn-icon" data-ver-repo aria-label="Corregir la reposición ${S(r.folio)}" title="Corregir o anexar comprobante"><i class="ri-edit-line" aria-hidden="true"></i></button></td>` : ''}
 </tr>`;
   }
   function tarjetaRepo(r) {
     return `<article class="g rounded-xl p-3 bg-slate-50" data-repo="${S(r.k)}">
 <div class="flex items-start gap-2"><i class="ri-hand-coin-line text-ink-muted mt-0.5" aria-hidden="true"></i><div class="flex-1 min-w-0"><p class="font-medium truncate">Reposición a ${S(socioNombre(r.socioId))}</p><p class="text-xs text-ink-subtle">${S(r.fecha)} · ${S(r.folio)} · ${S(detalleRepo(r))}</p></div><p class="font-bold whitespace-nowrap">${F(r.monto)}</p></div>
-<div class="flex flex-wrap items-center gap-2 mt-2">${CHIP_REPO}<button type="button" class="btn btn-s text-xs ml-auto" data-ver-repo><i class="ri-eye-line" aria-hidden="true"></i> Ver gastos</button></div>
+<div class="flex flex-wrap items-center gap-2 mt-2">${CHIP_REPO}${r.comprobante ? `<button type="button" class="chip chip-ind" data-comp-repo><i class="ri-attachment-2" aria-hidden="true"></i> Comprobante</button>` : ''}<button type="button" class="btn btn-s text-xs ml-auto" data-ver-repo><i class="ri-edit-line" aria-hidden="true"></i> ${puedeEditar() ? 'Corregir' : 'Ver gastos'}</button></div>
 </article>`;
   }
+  // Corregir una reposición desde el listado: fecha, método, referencia, lo abonado a cada gasto y su comprobante.
+  // Cada parte es una fila de pagos_proveedores; el trigger de pagos recalcula monto_pagado y estatus del gasto.
+  let repoArchivo = null, repoQuitar = false;
+  const maxParte = (x) => r2(num(x.g.monto_neto) - (num(x.g.monto_pagado) - x.monto));
   function verReposicion(k) {
     const r = reposiciones().find(x => x.k === k); if (!r) return;
-    let dlg = $('dlgReposicion');
-    if (!dlg) { dlg = document.createElement('dialog'); dlg.id = 'dlgReposicion'; dlg.className = 'dlg'; document.body.appendChild(dlg); }
-    dlg.innerHTML = `<div class="flex justify-between items-center mb-2"><h2 class="font-bold">Reposición ${S(r.folio)} a ${S(socioNombre(r.socioId))}</h2><button type="button" class="btn-icon" onclick="this.closest('dialog').close()" aria-label="Cerrar"><i class="ri-close-line" aria-hidden="true"></i></button></div>
-<p class="text-sm text-ink-muted mb-2">${S(r.fecha)}${r.metodo ? ' · ' + S(r.metodo) : ''}${r.referencia ? ' · ' + S(r.referencia) : ''} · <strong>${F(r.monto)}</strong></p>
-<ul class="text-sm divide-y divide-line max-h-[50vh] overflow-y-auto">${r.partes.map(x => `<li class="flex gap-2 py-1.5"><span class="whitespace-nowrap text-ink-subtle">${S(String(x.g.fecha_solicitud || '').slice(0, 10))}</span><span class="flex-1 min-w-0 truncate">${S(x.g.descripcion || x.g.categoria || 'Gasto')}</span><span class="whitespace-nowrap">${F(x.monto)}${x.monto + 0.005 < num(x.g.monto_neto) ? ` <span class="text-xs text-ink-subtle">de ${F(x.g.monto_neto)}</span>` : ''}</span></li>`).join('')}</ul>
-<p class="text-xs text-ink-subtle mt-3">Es dinero devuelto a quien pagó de su bolsa: no se suma al total de gastos. Para corregirla o eliminarla ve a Pagos › Pagos y busca el folio ${S(r.folio)}.</p>`;
+    const edit = puedeEditar() && !r.conciliado;
+    const dis = edit ? '' : 'disabled';
+    repoArchivo = null; repoQuitar = false;
+    $('mdlReposicion')?.remove();
+    const metodos = [...new Set(['Transferencia', 'Efectivo', 'Cheque', r.metodo].filter(Boolean))];
+    document.body.insertAdjacentHTML('beforeend', `<div id="mdlReposicion" class="modal"><div class="g rounded-2xl p-5 w-full max-w-lg mx-4 max-h-[92vh] overflow-y-auto" role="dialog" aria-modal="true" aria-labelledby="rpTitulo">
+<div class="flex justify-between items-center mb-2"><h2 class="text-lg font-bold" id="rpTitulo">Reposición ${S(r.folio)} a ${S(socioNombre(r.socioId))}</h2><button type="button" onclick="closeMdl('mdlReposicion')" class="btn-icon" aria-label="Cerrar"><i class="ri-close-line" aria-hidden="true"></i></button></div>
+<form id="frmReposicion" data-k="${S(r.k)}" onsubmit="Compras.guardarReposicion(event)" novalidate>
+${r.conciliado ? '<p class="text-sm text-warn mb-3"><i class="ri-lock-line" aria-hidden="true"></i> Ya está conciliada con el banco: sólo puedes anexar o cambiar su comprobante.</p>' : '<p class="text-sm text-ink-muted mb-3">Es dinero devuelto a quien pagó de su bolsa; no se suma al total de gastos.</p>'}
+<div class="grid grid-cols-2 gap-3 force-2col">
+<div><label class="text-xs mb-1 block" for="rpFecha">Fecha *</label><input type="date" id="rpFecha" class="inp" required value="${S(r.fecha)}" ${dis}></div>
+<div><label class="text-xs mb-1 block" for="rpMetodo">Método</label><select id="rpMetodo" class="inp" ${dis}>${metodos.map(m => `<option ${m === r.metodo ? 'selected' : ''}>${S(m)}</option>`).join('')}</select></div>
+<div class="col-span-2"><label class="text-xs mb-1 block" for="rpRef">Referencia o nota</label><input type="text" id="rpRef" class="inp" maxlength="120" value="${S(r.referencia)}" ${dis}></div>
+</div>
+<p class="text-xs font-medium mt-3 mb-1">Gastos que cubre${edit ? ' (corrige el monto; con 0 se quita ese gasto de la reposición)' : ''}</p>
+<ul class="text-sm divide-y divide-line border border-line rounded-lg max-h-[36vh] overflow-y-auto">${r.partes.map(x => `<li class="flex items-center gap-2 p-2"><span class="whitespace-nowrap text-xs text-ink-subtle">${S(String(x.g.fecha_solicitud || '').slice(0, 10))}</span><span class="flex-1 min-w-0"><span class="block truncate">${S(x.g.descripcion || x.g.categoria || 'Gasto')}</span><span class="block text-[11px] text-ink-subtle">gasto de ${F(x.g.monto_neto)}</span></span><input type="number" class="inp w-28 text-right rpMonto" data-id="${x.id}" data-max="${maxParte(x)}" step="0.01" min="0" inputmode="decimal" value="${x.monto.toFixed(2)}" oninput="Compras.reposicionTotal()" aria-label="Monto repuesto de ${S(x.g.descripcion || 'gasto')}" ${dis}></li>`).join('')}</ul>
+<div class="flex items-center justify-between mt-2"><span class="text-sm text-ink-muted">Total repuesto</span><span class="text-xl font-bold" id="rpTotal">${F(r.monto)}</span></div>
+<p id="rpAviso" class="text-sm text-danger" aria-live="polite"></p>
+<div class="mt-3 border-t border-line pt-3"><p class="text-xs font-medium mb-1">Comprobante</p>
+<div class="flex flex-wrap items-center gap-2">
+${r.comprobante ? `<button type="button" class="btn btn-s text-xs" id="rpVer" onclick="Compras.verComprobanteRepo(this.closest('form').dataset.k)"><i class="ri-attachment-2" aria-hidden="true"></i> Ver comprobante</button>` : ''}
+${puedeEditar() ? `<label class="btn btn-s text-xs cursor-pointer"><i class="ri-upload-2-line" aria-hidden="true"></i> ${r.comprobante ? 'Cambiar' : 'Anexar comprobante'}<input type="file" accept="image/*,application/pdf" class="hidden" id="rpArchivo" onchange="Compras.reposicionArchivo(this.files[0])"></label>` : ''}
+${r.comprobante && puedeEditar() ? `<button type="button" class="btn btn-s text-xs text-danger" id="rpQuitar" onclick="Compras.reposicionQuitarComprobante()"><i class="ri-delete-bin-line" aria-hidden="true"></i> Quitar</button>` : ''}
+<span id="rpArchivoInfo" class="text-xs text-ink-subtle">${r.comprobante || !puedeEditar() ? '' : 'Ficha de la transferencia o recibo firmado (foto o PDF).'}</span></div></div>
+<div class="flex flex-wrap justify-end gap-2 mt-4">
+${edit ? `<button type="button" class="btn btn-s text-danger mr-auto" onclick="Compras.eliminarReposicion(this.closest('form').dataset.k)"><i class="ri-delete-bin-line" aria-hidden="true"></i> Eliminar reposición</button>` : ''}
+<button type="button" class="btn btn-s" onclick="closeMdl('mdlReposicion')">${puedeEditar() ? 'Cancelar' : 'Cerrar'}</button>
+${puedeEditar() ? '<button type="submit" class="btn btn-p" id="rpGuardar">Guardar cambios</button>' : ''}</div>
+</form></div></div>`);
+    openMdl('mdlReposicion');
+  }
+  function reposicionTotal() {
+    let t = 0, mal = '';
+    document.querySelectorAll('#frmReposicion .rpMonto').forEach(i => { const m = r2(i.value); t += m; if (m < 0 || m > num(i.dataset.max) + 0.005) mal = `Un monto supera lo que falta por reponer de ese gasto (máximo ${F(i.dataset.max)}).`; });
+    $('rpTotal').textContent = F(t); $('rpAviso').textContent = mal;
+    return { total: r2(t), mal };
+  }
+  async function reposicionArchivo(file) {
+    if (!file) return;
+    try {
+      if (file.type === 'application/pdf') {
+        if (file.size > 10 * 1024 * 1024) throw new Error('El PDF pesa más de 10 MB');
+        const dataUrl = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(fr.result); fr.onerror = rej; fr.readAsDataURL(file); });
+        repoArchivo = { dataUrl, mime: 'application/pdf', ext: 'pdf', size: file.size };
+      } else {
+        const c = await comprimirImagen(file, 1600, 0.82);
+        repoArchivo = { dataUrl: c.dataUrl, mime: 'image/jpeg', ext: 'jpg', size: c.size };
+      }
+      repoQuitar = false;
+      $('rpArchivoInfo').textContent = `${repoArchivo.ext === 'pdf' ? 'PDF listo' : 'Foto lista'} (${Math.round(repoArchivo.size / 1024)} KB). Se anexa al guardar.`;
+    } catch (e) { Toast.error('No se pudo leer el archivo: ' + (e.message || e)); }
+  }
+  function reposicionQuitarComprobante() {
+    repoQuitar = true; repoArchivo = null;
+    $('rpVer')?.remove(); $('rpQuitar')?.remove();
+    $('rpArchivoInfo').textContent = 'El comprobante se quitará al guardar.';
+  }
+  async function verComprobanteRepo(k) {
+    const r = reposiciones().find(x => x.k === k); if (!r?.comprobante) return;
+    const { data } = await sb.storage.from('comprobantes').createSignedUrl(r.comprobante, 3600);
+    const url = data?.signedUrl;
+    if (!url) { Toast.error('No se pudo abrir el comprobante'); return; }
+    const isPdf = /\.pdf$/i.test(r.comprobante);
+    let dlg = $('dlgComprobante');
+    if (!dlg) { dlg = document.createElement('dialog'); dlg.id = 'dlgComprobante'; dlg.className = 'dlg dlg-wide'; document.body.appendChild(dlg); }
+    dlg.innerHTML = `<div class="flex justify-between items-center mb-2"><h2 class="font-bold">Reposición ${S(r.folio)} a ${S(socioNombre(r.socioId))} · ${F(r.monto)}</h2><button type="button" class="btn-icon" onclick="this.closest('dialog').close()" aria-label="Cerrar"><i class="ri-close-line" aria-hidden="true"></i></button></div>${isPdf ? `<iframe src="${url}" title="Comprobante" style="width:100%;height:70vh;border:0"></iframe>` : `<img src="${url}" alt="Comprobante de la reposición ${S(r.folio)}" style="max-width:100%;max-height:75vh;display:block;margin:0 auto">`}`;
     dlg.showModal();
   }
+  // Tras tocar pagos: releer los gastos afectados (el trigger cambió monto_pagado/estatus) y la cuenta de socios.
+  async function trasCambioRepo(gastoIds) {
+    const { data: frescos } = await sb.from('gastos').select('*').in('id', gastoIds);
+    (frescos || []).forEach(f => { const g = D.g.find(x => x.id === f.id); if (g) Object.assign(g, f); });
+    await recargarMovimientosSocio();
+    try { Cache.saveAppData(D, currentUser?.empresa_id || 'global'); } catch (e) { }
+  }
+  async function guardarReposicion(e) {
+    e.preventDefault();
+    const r = reposiciones().find(x => x.k === $('frmReposicion').dataset.k); if (!r) { closeMdl('mdlReposicion'); return; }
+    const edit = !r.conciliado;
+    const btn = $('rpGuardar'); btn.disabled = true;
+    try {
+      const now = new Date().toISOString();
+      const comun = { updated_at: now };
+      const ids = r.partes.map(x => x.id);
+      const cambios = [], borrar = [];
+      if (edit) {
+        const fecha = $('rpFecha').value;
+        if (!fecha) { Toast.warning('Falta la fecha.'); return; }
+        const { total, mal } = reposicionTotal();
+        if (mal) { Toast.warning(mal); return; }
+        if (!(total > 0)) { Toast.warning('El total quedó en cero. Si la reposición no se hizo, usa «Eliminar reposición».'); return; }
+        if (typeof Cierres !== 'undefined' && !(await Cierres.verificarEdicion(r.fecha))) return;
+        if (fecha !== r.fecha && typeof Cierres !== 'undefined' && !(await Cierres.verificarEdicion(fecha))) return;
+        Object.assign(comun, { fecha_pago: fecha, metodo_pago: $('rpMetodo').value, referencia: $('rpRef').value.trim() || null });
+        document.querySelectorAll('#frmReposicion .rpMonto').forEach(i => {
+          const id = parseInt(i.dataset.id), m = r2(i.value), x = r.partes.find(y => y.id === id);
+          if (!x) return;
+          if (!(m > 0)) borrar.push(id); else if (Math.abs(m - x.monto) > 0.005) cambios.push({ id, monto: m });
+        });
+      }
+      if (repoArchivo) {
+        if (!navigator.onLine) { Toast.warning('Sin señal: el comprobante se anexa cuando vuelva la conexión.'); return; }
+        const path = `empresa/${currentUser.empresa_id}/reposiciones/${uuid()}.${repoArchivo.ext}`;
+        const { error: eUp } = await sb.storage.from('comprobantes').upload(path, dataUrlABlob(repoArchivo.dataUrl), { contentType: repoArchivo.mime, upsert: false });
+        if (eUp) throw eUp;
+        comun.comprobante_url = path;
+      } else if (repoQuitar) comun.comprobante_url = null;
+      if (borrar.length) {
+        const { error } = await sb.from('pagos_proveedores').delete().in('id', borrar);
+        if (error) throw error;
+        D.ppv = (D.ppv || []).filter(p => !borrar.includes(p.id));
+      }
+      for (const c of cambios) {
+        const { error } = await sb.from('pagos_proveedores').update({ monto: c.monto }).eq('id', c.id);
+        if (error) throw error;
+      }
+      const quedan = ids.filter(id => !borrar.includes(id));
+      const { data: rows, error } = await sb.from('pagos_proveedores').update(comun).in('id', quedan).select();
+      if (error) throw error;
+      (rows || []).forEach(f => { const p = D.ppv.find(x => x.id === f.id); if (p) Object.assign(p, f); });
+      await trasCambioRepo(r.partes.map(x => x.g.id));
+      closeMdl('mdlReposicion');
+      Toast.success(`Reposición ${r.folio} actualizada.`);
+      try { Telemetry.track('reposicion_corregida', { montos: cambios.length + borrar.length, comprobante: !!repoArchivo }); } catch (e2) { }
+      refrescar();
+    } catch (err) { Toast.error(humanizeError(err, 'No se pudo guardar la reposición')); refrescar(); }
+    finally { btn.disabled = false; }
+  }
+  async function eliminarReposicion(k) {
+    const r = reposiciones().find(x => x.k === k); if (!r || r.conciliado) return;
+    if (typeof Cierres !== 'undefined' && !(await Cierres.verificarEdicion(r.fecha))) return;
+    const n = r.partes.length;
+    if (!await Dialog.confirm({ title: 'Eliminar reposición', body: `Se eliminará la reposición ${r.folio} por ${F(r.monto)} a ${socioNombre(r.socioId)}. ${n === 1 ? 'Su gasto volverá' : 'Sus ' + n + ' gastos volverán'} a quedar por reponer.`, confirmText: 'Eliminar reposición', tone: 'danger' })) return;
+    const ids = r.partes.map(x => x.id);
+    const { error } = await sb.from('pagos_proveedores').delete().in('id', ids);
+    if (error) { Toast.error(humanizeError(error, 'No se eliminó la reposición')); return; }
+    D.ppv = (D.ppv || []).filter(p => !ids.includes(p.id));
+    await trasCambioRepo(r.partes.map(x => x.g.id));
+    closeMdl('mdlReposicion');
+    Toast.success(`Reposición ${r.folio} eliminada. ${F(r.monto)} vuelven a «Dinero por reponer».`);
+    try { Telemetry.track('reposicion_eliminada', { n }); } catch (e2) { }
+    refrescar();
+  }
   document.addEventListener('click', (ev) => {
-    const b = ev.target.closest && ev.target.closest('[data-ver-repo]'); if (!b) return;
-    const row = b.closest('[data-repo]'); if (row) verReposicion(row.dataset.repo);
+    const t = ev.target.closest && ev.target.closest('[data-ver-repo],[data-comp-repo]'); if (!t) return;
+    const row = t.closest('[data-repo]'); if (!row) return;
+    if (t.hasAttribute('data-comp-repo')) verComprobanteRepo(row.dataset.repo); else verReposicion(row.dataset.repo);
   });
 
   // ---------- render ----------
@@ -207,7 +349,8 @@ ${canEdit ? `<td class="p-2 text-right whitespace-nowrap"><button type="button" 
     if (puedeAprobar()) opts.push(['solicitado', ESTADO.solicitado[0]]);
     opts.push(['aprobado', ESTADO.aprobado[0]]);
     if (est === 'parcial') opts.push(['parcial', ESTADO.parcial[0]]);
-    opts.push(['pagado', ESTADO.pagado[0]]);
+    // Sólo lo que pagó la empresa se marca pagado a mano; lo que alguien puso de su bolsa se salda con una reposición.
+    if (!g.pagado_por_socio_id || est === 'pagado') opts.push(['pagado', ESTADO.pagado[0]]);
     return `<select class="chip-select font-medium ${cls}" aria-label="Estado de pago de ${S(g.descripcion || g.id)}" onchange="Compras.cambiarEstado(${g.id},this.value)">${opts.map(([k, l]) => `<option value="${k}" ${k === est ? 'selected' : ''}>${l}</option>`).join('')}</select>`;
   }
   function selectComprobacion(g) {
@@ -251,7 +394,8 @@ ${canEdit ? `<td class="p-2 text-right whitespace-nowrap"><button type="button" 
       const acciones = [];
       if (canEdit) acciones.push(`<button type="button" class="btn-icon" onclick="Compras.editar(${g.id})" aria-label="Editar gasto" title="Editar"><i class="ri-edit-line" aria-hidden="true"></i></button>`);
       if (est === 'solicitado' && puedeAprobar()) acciones.push(`<button type="button" class="btn-icon text-ok" onclick="Compras.aprobar([${g.id}])" aria-label="Aprobar compra" title="Aprobar"><i class="ri-check-line" aria-hidden="true"></i></button>`);
-      if (['aprobado', 'parcial'].includes(est) && canEdit && destinoDe(g) !== 'socio') acciones.push(`<button type="button" class="btn-icon text-primary" onclick="Compras.pagar(${g.id})" aria-label="Registrar pago" title="Registrar pago"><i class="ri-bank-card-line" aria-hidden="true"></i></button>`);
+      if (['aprobado', 'parcial'].includes(est) && canEdit && g.pagado_por_socio_id) acciones.push(`<button type="button" class="btn-icon text-primary" onclick="Compras.reponer(${g.pagado_por_socio_id})" aria-label="Registrar reposición a ${S(socioNombre(g.pagado_por_socio_id))}" title="Registrar reposición"><i class="ri-hand-coin-line" aria-hidden="true"></i></button>`);
+      else if (['aprobado', 'parcial'].includes(est) && canEdit && destinoDe(g) !== 'socio') acciones.push(`<button type="button" class="btn-icon text-primary" onclick="Compras.pagar(${g.id})" aria-label="Registrar pago" title="Registrar pago"><i class="ri-bank-card-line" aria-hidden="true"></i></button>`);
       if (canEdit) acciones.push(`<button type="button" class="btn-icon" onclick="Compras.menu(${g.id},this)" aria-label="Más acciones" title="Más"><i class="ri-more-2-fill" aria-hidden="true"></i></button>`);
       return `<tr class="border-t border-line hover:bg-slate-50 ${sel ? 'bg-sky-50' : ''}">
 ${canEdit ? `<td class="p-2 text-center"><input type="checkbox" class="gastoCheckbox w-4 h-4 rounded" data-id="${g.id}" ${sel ? 'checked' : ''} aria-label="Seleccionar gasto ${S(g.descripcion || g.id)}" onchange="toggleGastoSelection(${g.id},this.checked)"></td>` : ''}
@@ -279,7 +423,7 @@ ${canEdit ? `<td class="p-2 text-right whitespace-nowrap">${acciones.join('')}</
 <div class="flex items-start gap-2">${thumbHtml(g)}<div class="flex-1 min-w-0"><p class="font-medium truncate">${S(g.descripcion) || '<span class="text-ink-subtle">Sin descripción</span>'}</p><p class="text-xs text-ink-subtle">${(g.fecha_solicitud || '').slice(0, 10)} · ${S(g.categoria || 'Sin categoría')}${g.proveedor_id ? ' · ' + S(provNombre(g.proveedor_id)) : ''}</p></div><p class="font-bold whitespace-nowrap">${F(g.monto_neto)}</p></div>
 <div class="flex flex-wrap items-center gap-2 mt-2">${chipDestino(g)}${selectEstado(g)}${selectComprobacion(g)}
 ${est === 'solicitado' && puedeAprobar() ? `<button type="button" class="btn btn-s text-xs ml-auto" onclick="Compras.aprobar([${g.id}])"><i class="ri-check-line" aria-hidden="true"></i> Aprobar</button>` : ''}
-${['aprobado', 'parcial'].includes(est) && canEdit && destinoDe(g) !== 'socio' ? `<button type="button" class="btn btn-s text-xs ml-auto" onclick="Compras.pagar(${g.id})"><i class="ri-bank-card-line" aria-hidden="true"></i> Pagar</button>` : ''}</div>
+${['aprobado', 'parcial'].includes(est) && canEdit && g.pagado_por_socio_id ? `<button type="button" class="btn btn-s text-xs ml-auto" onclick="Compras.reponer(${g.pagado_por_socio_id})"><i class="ri-hand-coin-line" aria-hidden="true"></i> Reponer</button>` : ['aprobado', 'parcial'].includes(est) && canEdit && destinoDe(g) !== 'socio' ? `<button type="button" class="btn btn-s text-xs ml-auto" onclick="Compras.pagar(${g.id})"><i class="ri-bank-card-line" aria-hidden="true"></i> Pagar</button>` : ''}</div>
 </article>`;
     }).join('');
   }
@@ -528,7 +672,7 @@ ${esAdmin() && socs.length ? `<button type="button" class="seg-btn" data-d="soci
 <span id="gastoIVAPreview" class="text-xs text-ink-subtle"></span>
 </div>
 <div class="col-span-2"><label class="text-xs mb-1 block" for="gastoProvInput">Proveedor</label>${provComboHtml('', '')}</div>
-${esAdmin() && socs.length ? `<div class="col-span-2" id="gastoPagadoPorContainer"><label class="text-xs mb-1 block" for="gastoPagadoPor">Quién puso el dinero</label><select id="gastoPagadoPor" class="inp"><option value="">La empresa (caja, cuenta o tarjeta)</option>${socs.map(s => `<option value="${s.id}">${S(s.nombre)} (de su bolsa: queda como aportación)</option>`).join('')}</select></div>` : ''}
+${esAdmin() && socs.length ? `<div class="col-span-2" id="gastoPagadoPorContainer"><label class="text-xs mb-1 block" for="gastoPagadoPor">Quién puso el dinero</label><select id="gastoPagadoPor" class="inp" onchange="Compras.onEstatus()"><option value="">La empresa (caja, cuenta o tarjeta)</option>${socs.map(s => `<option value="${s.id}">${S(s.nombre)} (de su bolsa: queda como aportación)</option>`).join('')}</select></div>` : ''}
 <div class="col-span-2"><p class="text-xs mb-1">Comprobante</p>
 <div class="flex flex-wrap gap-2 items-center">
 <label class="btn btn-s text-sm cursor-pointer"><i class="ri-camera-line" aria-hidden="true"></i> Foto del ticket<input type="file" accept="image/*,application/pdf" capture="environment" class="hidden" id="gastoFotoInput" onchange="Compras.foto(this.files[0])"></label>
@@ -539,7 +683,7 @@ ${esAdmin() && socs.length ? `<div class="col-span-2" id="gastoPagadoPorContaine
 <div class="grid grid-cols-2 gap-3 force-2col mt-3">
 <div><label class="text-xs mb-1 block" for="gastoCategoria">Categoría *</label><select id="gastoCategoria" class="inp" required onchange="Compras.catManual()"><option value="">Elegir</option>${cats().map(x => `<option value="${S(x.nombre)}" data-nat="${x.naturaleza}">${S(x.nombre)}</option>`).join('')}</select></div>
 <div id="gastoPartidaContainer"><label class="text-xs mb-1 block" for="gastoPartida">Partida del catálogo</label><select id="gastoPartida" class="inp"><option value="">Sin partida</option></select></div>
-<div><label class="text-xs mb-1 block" for="gastoEstatus">Pago</label><select id="gastoEstatus" class="inp" onchange="Compras.onEstatus()"><option value="Pendiente">Pendiente de pago</option><option value="Pagado">Ya se pagó</option></select></div>
+<div><label class="text-xs mb-1 block" for="gastoEstatus">Pago</label><select id="gastoEstatus" class="inp" onchange="Compras.onEstatus()" aria-describedby="gastoEstatusNota"><option value="Pendiente">Pendiente de pago</option><option value="Pagado">Ya se pagó</option></select><p id="gastoEstatusNota" class="text-xs text-ink-subtle mt-1 hidden">Lo puso de su bolsa: queda por reponer y se salda con «Registrar reposición».</p></div>
 <div id="gastoVenceContainer" class="hidden"><label class="text-xs mb-1 block" for="gastoVence">Vence el</label><input type="date" id="gastoVence" class="inp"></div>
 <div><label class="text-xs mb-1 block" for="gastoSolicitante">Quién lo pidió</label><select id="gastoSolicitante" class="inp"><option value="">Elegir</option>${(D.u || []).filter(u => u.activo).map(u => `<option value="${S(u.nombre)}">${S(u.nombre)}</option>`).join('')}</select></div>
 <div><label class="text-xs mb-1 block" for="gastoFactura">Número de factura</label><input type="text" id="gastoFactura" class="inp" placeholder="Serie y folio"></div>
@@ -599,7 +743,19 @@ ${esAdmin() && socs.length ? `<div class="col-span-2" id="gastoPagadoPorContaine
     let partidas = []; try { partidas = obraId ? partidasDeObra(obraId) : []; } catch (e) { }
     sel.innerHTML = '<option value="">Sin partida</option>' + partidas.map(p => `<option value="${S(p)}">${S(p)}</option>`).join('');
   }
-  function onEstatus() { $('gastoVenceContainer').classList.toggle('hidden', $('gastoEstatus').value !== 'Pendiente'); }
+  // «Ya se pagó» sólo aplica cuando el dinero lo puso la empresa. Si lo puso alguien de su bolsa queda pendiente
+  // hasta la reposición (un gasto que ya fue repuesto conserva su estado al editarlo).
+  function onEstatus() {
+    const sel = $('gastoEstatus');
+    const deBolsa = !!$('gastoPagadoPor')?.value;
+    const g = $('gastoId')?.value ? (D.g || []).find(x => x.id == $('gastoId').value) : null;
+    const yaRepuesto = !!(g && g.estatus_pago === 'Pagado' && g.pagado_por_socio_id && g.pagado_por_socio_id == $('gastoPagadoPor')?.value);
+    const bloquear = deBolsa && !yaRepuesto;
+    const opt = sel.querySelector('option[value="Pagado"]'); if (opt) opt.disabled = bloquear;
+    if (bloquear && sel.value === 'Pagado') sel.value = 'Pendiente';
+    $('gastoEstatusNota')?.classList.toggle('hidden', !bloquear);
+    $('gastoVenceContainer').classList.toggle('hidden', sel.value !== 'Pendiente');
+  }
   function calcIVA() {
     const t = num($('gastoMonto').value); const con = $('gastoConIVA').checked; const el = $('gastoIVAPreview');
     if (!el) return;
@@ -736,7 +892,7 @@ ${esAdmin() && socs.length ? `<div class="col-span-2" id="gastoPagadoPorContaine
       pagado_por_socio_id: pagadoPor,
       categoria: $('gastoCategoria').value || null,
       partida: destino === 'obra' ? ($('gastoPartida').value || null) : null,
-      estatus_pago: $('gastoEstatus').value,
+      estatus_pago: (pagadoPor && $('gastoEstatus').querySelector('option[value="Pagado"]')?.disabled) ? 'Pendiente' : $('gastoEstatus').value,
       fecha_vencimiento: $('gastoEstatus').value === 'Pendiente' ? ($('gastoVence').value || null) : null,
       solicitante: $('gastoSolicitante').value || null,
       factura_numero: $('gastoFactura').value || null,
@@ -848,6 +1004,7 @@ ${esAdmin() && socs.length ? `<div class="col-span-2" id="gastoPagadoPorContaine
     const antes = estado(g);
     if (val === antes) return;
     if (val === 'parcial') { repintar(); return; }
+    if (val === 'pagado' && g.pagado_por_socio_id) { Toast.warning(`Este gasto lo pagó ${socioNombre(g.pagado_por_socio_id)} de su bolsa. Se salda con «Registrar reposición», no a mano.`); repintar(); return; }
     if (val !== 'solicitado' && !g.aprobado_at && !puedeAprobar()) { Toast.warning('Este gasto sigue pendiente de aprobación. Pídeselo a un gerente o administrador.'); repintar(); return; }
     // Si ya hay pagos capturados, el estado lo manda la cuenta de pagos, no esta burbuja.
     const pagos = (D.ppv || []).filter(p => p.gasto_id == id);
@@ -1022,6 +1179,8 @@ ${esAdmin() && socs.length ? `<div class="col-span-2" id="gastoPagadoPorContaine
   }
 
   function pagar(id) {
+    const g = (D.g || []).find(x => x.id == id);
+    if (g?.pagado_por_socio_id) return reponer(g.pagado_por_socio_id);
     if (typeof PagosProv !== 'undefined' && PagosProv.abrir) return PagosProv.abrir({ gastoId: id });
     return marcarPagado(id);
   }
@@ -1188,9 +1347,9 @@ ${sug.map(({ gasto: g, sugerencia: s, cambiaDestino, cambiaCategoria }) => {
     const hoja = (rows, nombre) => { if (!rows.length) return; const ws = XLSX.utils.json_to_sheet(rows); ws['!cols'] = Object.keys(rows[0]).map(k => ({ wch: Math.min(40, Math.max(10, k.length + 6)) })); XLSX.utils.book_append_sheet(wb, ws, nombre); };
     hoja(datos, 'Compras');
     // Hoja aparte para no duplicar: una reposición devuelve dinero de gastos que ya están en «Compras».
-    hoja(repos.flatMap(r => r.partes.map(x => ({ 'Fecha': r.fecha, 'Folio': r.folio, 'Se repuso a': socioNombre(r.socioId), 'Método': r.metodo, 'Referencia': r.referencia, 'Gasto': x.g.descripcion || x.g.categoria || '', 'Fecha del gasto': String(x.g.fecha_solicitud || '').slice(0, 10), 'Obra': obraDe(x.g)?.codigo_obra || obraDe(x.g)?.nombre_obra || '', 'Total del gasto': num(x.g.monto_neto), 'Repuesto': x.monto }))), 'Reposiciones');
+    hoja(repos.flatMap(r => r.partes.map(x => ({ 'Fecha': r.fecha, 'Folio': r.folio, 'Se repuso a': socioNombre(r.socioId), 'Método': r.metodo, 'Referencia': r.referencia, 'Gasto': x.g.descripcion || x.g.categoria || '', 'Fecha del gasto': String(x.g.fecha_solicitud || '').slice(0, 10), 'Obra': obraDe(x.g)?.codigo_obra || obraDe(x.g)?.nombre_obra || '', 'Total del gasto': num(x.g.monto_neto), 'Repuesto': x.monto, 'Comprobante': r.comprobante ? 'Sí' : 'No' }))), 'Reposiciones');
     XLSX.writeFile(wb, `Compras_${hoyISO()}.xlsx`);
   }
 
-  return { render, filas, lista, setTab, buscar, filtro, limpiar, nuevo, rapido, editar, guardar, setDestino, setSocioTipo, onSocio, onObra, onEstatus, calcIVA, catManual, sugerir, aplicarSugerencia, foto, provInput, provPick, provCerrar, provNuevo, cambiarComprobacion, cambiarEstado, reponer, abonoTotal, abonoPreview, guardarAbono, verDe, aprobar, rechazar, _rechazar, pagar, marcarPagado, menu, cerrarMenu, generarOC, pedirFactura, marcarSolicitada, cambiarDestinoLote, _cambiarDestino, revisarClasificacion, aplicarReclasificacion, proveedor, importarXML, exportar, verComprobante, verReposicion, reposiciones, estado, destinoDe, saldo, refrescar, get tab() { return tab; } };
+  return { render, filas, lista, setTab, buscar, filtro, limpiar, nuevo, rapido, editar, guardar, setDestino, setSocioTipo, onSocio, onObra, onEstatus, calcIVA, catManual, sugerir, aplicarSugerencia, foto, provInput, provPick, provCerrar, provNuevo, cambiarComprobacion, cambiarEstado, reponer, abonoTotal, abonoPreview, guardarAbono, verDe, aprobar, rechazar, _rechazar, pagar, marcarPagado, menu, cerrarMenu, generarOC, pedirFactura, marcarSolicitada, cambiarDestinoLote, _cambiarDestino, revisarClasificacion, aplicarReclasificacion, proveedor, importarXML, exportar, verComprobante, verReposicion, reposiciones, reposicionTotal, reposicionArchivo, reposicionQuitarComprobante, verComprobanteRepo, guardarReposicion, eliminarReposicion, estado, destinoDe, saldo, refrescar, get tab() { return tab; } };
 })();
