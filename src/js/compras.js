@@ -107,6 +107,83 @@ const Compras = (() => {
     return list;
   }
 
+  // Reposiciones: el dinero que se le devolvió a quien pagó de su bolsa. Son los pagos (PP-xxxxx) sin proveedor
+  // ligados a gastos con pagado_por_socio_id, agrupados por folio. Se listan junto a los gastos para que quede
+  // el registro de cuándo y cuánto se repuso, pero NO son gastos: no entran en totales, KPIs ni contadores.
+  function reposiciones() {
+    if (!['obra', 'todos'].includes(tab) || fProv || fCat) return [];
+    const visibles = new Map(base().filter(g => tab !== 'obra' || destinoDe(g) === 'obra').map(g => [g.id, g]));
+    const por = new Map();
+    (D.ppv || []).forEach(p => {
+      if (p.proveedor_id) return;
+      const g = visibles.get(p.gasto_id);
+      if (!g || !g.pagado_por_socio_id) return;
+      const k = (p.numero_pago || 'pago-' + p.id) + '|' + g.pagado_por_socio_id;
+      let r = por.get(k);
+      if (!r) { r = { k, folio: p.numero_pago || '', socioId: g.pagado_por_socio_id, fecha: String(p.fecha_pago || '').slice(0, 10), monto: 0, metodo: p.metodo_pago || '', referencia: p.referencia || '', partes: [] }; por.set(k, r); }
+      r.monto += num(p.monto);
+      r.partes.push({ g, monto: num(p.monto) });
+    });
+    let list = [...por.values()];
+    if (fPagador) list = list.filter(r => r.socioId == fPagador);
+    if (fDesde) list = list.filter(r => r.fecha >= fDesde);
+    if (fHasta) list = list.filter(r => r.fecha <= fHasta);
+    if (q) {
+      const s = GastosRules.norm(q);
+      list = list.filter(r => GastosRules.norm(['reposicion', r.folio, socioNombre(r.socioId), r.referencia, r.metodo, ...r.partes.map(x => x.g.descripcion)].join(' ')).includes(s));
+    }
+    return list.sort((a, b) => b.fecha.localeCompare(a.fecha) || String(b.folio).localeCompare(String(a.folio)));
+  }
+  // Intercala las reposiciones entre los gastos por fecha (la lista viene de la más reciente a la más antigua).
+  function conReposiciones(list, repos) {
+    if (!repos || !repos.length) return list;
+    const out = list.slice();
+    repos.slice().reverse().forEach(r => {
+      let i = out.findIndex(x => !x.partes && String(x.fecha_solicitud || '').slice(0, 10) <= r.fecha);
+      if (i < 0) i = out.length;
+      while (i > 0 && out[i - 1].partes && out[i - 1].fecha <= r.fecha) i--;
+      out.splice(i, 0, r);
+    });
+    return out;
+  }
+  function obrasDeRepo(r) { return [...new Set(r.partes.map(x => obraDe(x.g)?.codigo_obra || obraDe(x.g)?.nombre_obra).filter(Boolean))]; }
+  function detalleRepo(r) { return `Cubre ${r.partes.length} ${r.partes.length === 1 ? 'gasto' : 'gastos'}${r.metodo ? ' · ' + r.metodo : ''}${r.referencia ? ' · ' + r.referencia : ''}`; }
+  const CHIP_REPO = '<span class="px-2 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-800">Reposición</span>';
+  function filaRepo(r, canEdit) {
+    const obras = obrasDeRepo(r);
+    return `<tr class="border-t border-line bg-slate-50" data-repo="${S(r.k)}">
+${canEdit ? '<td class="p-2"></td>' : ''}
+<td class="p-2 text-sm whitespace-nowrap">${S(r.fecha) || '-'}</td>
+<td class="p-2"><div class="flex items-center gap-2"><i class="ri-hand-coin-line text-ink-muted" aria-hidden="true"></i><div class="min-w-0"><div class="text-sm font-medium truncate max-w-[260px]">Reposición a ${S(socioNombre(r.socioId))}<span class="text-[11px] font-mono text-ink-subtle ml-1">${S(r.folio)}</span></div><span class="text-xs text-ink-subtle">${S(detalleRepo(r))}</span></div></div></td>
+<td class="p-2 hidden md:table-cell"><span class="chip chip-ind" title="${S(obras.join(', '))}">${obras.length === 1 ? S(obras[0]) : obras.length ? obras.length + ' obras' : 'Sin obra'}</span></td>
+<td class="p-2 hidden lg:table-cell"><span class="text-xs text-ink-subtle">Recibió ${S(socioNombre(r.socioId))}</span></td>
+<td class="p-2 text-right font-semibold whitespace-nowrap" title="Dinero devuelto; no se suma al total de gastos">${F(r.monto)}<div class="text-[11px] font-normal text-ink-subtle">repuesto</div></td>
+<td class="p-2 hidden sm:table-cell"><span class="text-ink-subtle">-</span></td>
+<td class="p-2 text-center">${CHIP_REPO}</td>
+${canEdit ? `<td class="p-2 text-right whitespace-nowrap"><button type="button" class="btn-icon" data-ver-repo aria-label="Ver los gastos que cubrió la reposición ${S(r.folio)}" title="Ver gastos que cubrió"><i class="ri-eye-line" aria-hidden="true"></i></button></td>` : ''}
+</tr>`;
+  }
+  function tarjetaRepo(r) {
+    return `<article class="g rounded-xl p-3 bg-slate-50" data-repo="${S(r.k)}">
+<div class="flex items-start gap-2"><i class="ri-hand-coin-line text-ink-muted mt-0.5" aria-hidden="true"></i><div class="flex-1 min-w-0"><p class="font-medium truncate">Reposición a ${S(socioNombre(r.socioId))}</p><p class="text-xs text-ink-subtle">${S(r.fecha)} · ${S(r.folio)} · ${S(detalleRepo(r))}</p></div><p class="font-bold whitespace-nowrap">${F(r.monto)}</p></div>
+<div class="flex flex-wrap items-center gap-2 mt-2">${CHIP_REPO}<button type="button" class="btn btn-s text-xs ml-auto" data-ver-repo><i class="ri-eye-line" aria-hidden="true"></i> Ver gastos</button></div>
+</article>`;
+  }
+  function verReposicion(k) {
+    const r = reposiciones().find(x => x.k === k); if (!r) return;
+    let dlg = $('dlgReposicion');
+    if (!dlg) { dlg = document.createElement('dialog'); dlg.id = 'dlgReposicion'; dlg.className = 'dlg'; document.body.appendChild(dlg); }
+    dlg.innerHTML = `<div class="flex justify-between items-center mb-2"><h2 class="font-bold">Reposición ${S(r.folio)} a ${S(socioNombre(r.socioId))}</h2><button type="button" class="btn-icon" onclick="this.closest('dialog').close()" aria-label="Cerrar"><i class="ri-close-line" aria-hidden="true"></i></button></div>
+<p class="text-sm text-ink-muted mb-2">${S(r.fecha)}${r.metodo ? ' · ' + S(r.metodo) : ''}${r.referencia ? ' · ' + S(r.referencia) : ''} · <strong>${F(r.monto)}</strong></p>
+<ul class="text-sm divide-y divide-line max-h-[50vh] overflow-y-auto">${r.partes.map(x => `<li class="flex gap-2 py-1.5"><span class="whitespace-nowrap text-ink-subtle">${S(String(x.g.fecha_solicitud || '').slice(0, 10))}</span><span class="flex-1 min-w-0 truncate">${S(x.g.descripcion || x.g.categoria || 'Gasto')}</span><span class="whitespace-nowrap">${F(x.monto)}${x.monto + 0.005 < num(x.g.monto_neto) ? ` <span class="text-xs text-ink-subtle">de ${F(x.g.monto_neto)}</span>` : ''}</span></li>`).join('')}</ul>
+<p class="text-xs text-ink-subtle mt-3">Es dinero devuelto a quien pagó de su bolsa: no se suma al total de gastos. Para corregirla o eliminarla ve a Pagos › Pagos y busca el folio ${S(r.folio)}.</p>`;
+    dlg.showModal();
+  }
+  document.addEventListener('click', (ev) => {
+    const b = ev.target.closest && ev.target.closest('[data-ver-repo]'); if (!b) return;
+    const row = b.closest('[data-repo]'); if (row) verReposicion(row.dataset.repo);
+  });
+
   // ---------- render ----------
   function chipDestino(g) {
     const d = destinoDe(g);
@@ -149,7 +226,8 @@ const Compras = (() => {
     return '';
   }
 
-  function filas(list) {
+  function filas(list, repos) {
+    list = conReposiciones(list, repos);
     if (!list.length) {
       const msgs = {
         obra: ['ri-wallet-3-line', 'Registra la primera compra de obra: qué se compró, cuánto y para qué obra. La foto del ticket basta para empezar.'],
@@ -165,6 +243,7 @@ const Compras = (() => {
     }
     const canEdit = puedeEditar();
     return list.map(g => {
+      if (g.partes) return filaRepo(g, canEdit);
       const sel = (selectedGastos || []).includes(g.id);
       const est = estado(g);
       const cat = g.categoria ? `<span class="text-xs text-ink-subtle">${S(g.categoria)}</span>` : '<span class="text-xs text-warn">Sin categoría</span>';
@@ -189,10 +268,12 @@ ${canEdit ? `<td class="p-2 text-right whitespace-nowrap">${acciones.join('')}</
   }
 
   // Vista móvil (< 640 px): una tarjeta por gasto con total y estado visibles sin abrir
-  function tarjetas(list) {
+  function tarjetas(list, repos) {
+    list = conReposiciones(list, repos);
     if (!list.length) return `<div class="g rounded-xl p-4">${vacio('compras', { icon: 'ri-wallet-3-line', body: 'Toca + para registrar un gasto con la foto del ticket.', action: puedeCrear() ? { label: 'Registrar gasto', onClick: 'Compras.nuevo()' } : null })}</div>`;
     const canEdit = puedeEditar();
     return list.slice(0, 200).map(g => {
+      if (g.partes) return tarjetaRepo(g);
       const est = estado(g);
       return `<article class="g rounded-xl p-3" ${canEdit ? `onclick="if(!event.target.closest('button,select,a'))Compras.editar(${g.id})"` : ''}>
 <div class="flex items-start gap-2">${thumbHtml(g)}<div class="flex-1 min-w-0"><p class="font-medium truncate">${S(g.descripcion) || '<span class="text-ink-subtle">Sin descripción</span>'}</p><p class="text-xs text-ink-subtle">${(g.fecha_solicitud || '').slice(0, 10)} · ${S(g.categoria || 'Sin categoría')}${g.proveedor_id ? ' · ' + S(provNombre(g.proveedor_id)) : ''}</p></div><p class="font-bold whitespace-nowrap">${F(g.monto_neto)}</p></div>
@@ -281,6 +362,7 @@ ${canEdit ? `<button type="button" class="btn btn-s text-xs" onclick="Compras.re
   function render(c) {
     const all = base();
     const list = lista();
+    const repos = reposiciones();
     const canEdit = puedeEditar();
     const obraTitle = selectedObra ? ` · ${S(getSelectedObraName())}` : '';
     const uni = universo();
@@ -335,20 +417,20 @@ ${puedeAprobar() ? `<button type="button" class="btn btn-s text-xs" onclick="Com
 <button type="button" class="btn btn-s text-xs text-danger" onclick="bulkDeleteGastos()"><i class="ri-delete-bin-line" aria-hidden="true"></i> Eliminar</button>
 <button type="button" class="btn btn-s text-xs" onclick="clearGastosSelection()">Cancelar</button>
 </div></div></div>` : ''}
-<div id="gastosCards" class="sm:hidden space-y-2">${tarjetas(list)}</div>
+<div id="gastosCards" class="sm:hidden space-y-2">${tarjetas(list, repos)}</div>
 <div class="g rounded-xl overflow-hidden hidden sm:block"><div class="overflow-x-auto"><table class="w-full text-sm" id="tblCompras">
 <thead class="bg-slate-50"><tr class="text-xs text-ink-muted">
 ${canEdit ? '<th class="p-2 w-8"><input type="checkbox" id="selectAllGastos" aria-label="Seleccionar todos" onchange="toggleAllGastos(this.checked)" class="w-4 h-4 rounded"></th>' : ''}
 <th class="p-2 text-left">Fecha</th><th class="p-2 text-left">Qué</th><th class="p-2 text-left hidden md:table-cell">Destino</th><th class="p-2 text-left hidden lg:table-cell">Proveedor</th><th class="p-2 text-right">Total</th><th class="p-2 text-left hidden sm:table-cell">Comprobante</th><th class="p-2 text-center">Pago</th>${canEdit ? '<th class="p-2"></th>' : ''}
 </tr></thead>
-<tbody id="gastosList">${filas(list)}</tbody></table></div></div>
+<tbody id="gastosList">${filas(list, repos)}</tbody></table></div></div>
 ${modalHtml()}
 <div id="comprasMenu" class="ctx-menu" role="menu" hidden></div>`;
     setTimeout(() => { try { updateBulkBarGastos(); } catch (e) { } cargarMiniaturas(); }, 0);
     try { Telemetry.track('compras_tab', { tab }); } catch (e) { }
   }
 
-  function repintar() { const tb = $('gastosList'); if (tb) { const l = lista(); tb.innerHTML = filas(l); const cd = $('gastosCards'); if (cd) cd.innerHTML = tarjetas(l); cargarMiniaturas(); } else if (M === 'g') R(); }
+  function repintar() { const tb = $('gastosList'); if (tb) { const l = lista(), rp = reposiciones(); tb.innerHTML = filas(l, rp); const cd = $('gastosCards'); if (cd) cd.innerHTML = tarjetas(l, rp); cargarMiniaturas(); } else if (M === 'g') R(); }
   function setTab(t) { tab = t; if (M !== 'g') { M = 'g'; R(); } else render($('c')); }
   function buscar(v) { q = v; repintar(); }
   function filtro(k, v) { if (k === 'prov') fProv = v; if (k === 'cat') fCat = v; if (k === 'desde') fDesde = v; if (k === 'hasta') fHasta = v; if (k === 'pagador') fPagador = v; render($('c')); }
@@ -1092,7 +1174,8 @@ ${sug.map(({ gasto: g, sugerencia: s, cambiaDestino, cambiaCategoria }) => {
   function importarXML() { if (typeof CFDI !== 'undefined' && CFDI.abrirImportador) CFDI.abrirImportador(); else Toast.info('La importación de XML llega en la siguiente actualización.'); }
 
   function exportar() {
-    const list = lista(); if (!list.length) { Toast.warning('No hay gastos para exportar.'); return; }
+    const list = lista(); const repos = reposiciones();
+    if (!list.length && !repos.length) { Toast.warning('No hay gastos para exportar.'); return; }
     const datos = list.map(g => ({
       'Fecha': (g.fecha_solicitud || '').slice(0, 10), 'Qué': g.descripcion || '', 'Categoría': g.categoria || '',
       'Destino': destinoDe(g) === 'obra' ? (obraDe(g)?.codigo_obra || obraDe(g)?.nombre_obra || '') : destinoDe(g) === 'socio' ? (g.socio_tipo === 'utilidad' ? 'Honorarios de socio: ' + socioNombre(g.socio_id) + ' (utilidad ' + (obraDe(g)?.codigo_obra || '') + ')' : 'Socio: ' + socioNombre(g.socio_id)) : 'Indirecto',
@@ -1101,10 +1184,13 @@ ${sug.map(({ gasto: g, sugerencia: s, cambiaDestino, cambiaCategoria }) => {
       'Estado': ESTADO[estado(g)][0], 'Comprobación': (COMPROBACION[g.comprobacion || 'sin_comprobante'] || [''])[0], 'Folio fiscal': g.folio_fiscal || '', 'No. factura': g.factura_numero || '',
       'Pagó': g.pagado_por_socio_id ? socioNombre(g.pagado_por_socio_id) : 'Empresa', 'Partida': g.partida || '', 'Folio OC': g.orden_compra || '', 'Solicitante': g.solicitante || '', 'Comentarios': g.comentarios || ''
     }));
-    const ws = XLSX.utils.json_to_sheet(datos); ws['!cols'] = Object.keys(datos[0]).map(k => ({ wch: Math.min(40, Math.max(10, k.length + 6)) }));
-    const wb = XLSX.utils.book_new(); XLSX.utils.book_append_sheet(wb, ws, 'Compras');
+    const wb = XLSX.utils.book_new();
+    const hoja = (rows, nombre) => { if (!rows.length) return; const ws = XLSX.utils.json_to_sheet(rows); ws['!cols'] = Object.keys(rows[0]).map(k => ({ wch: Math.min(40, Math.max(10, k.length + 6)) })); XLSX.utils.book_append_sheet(wb, ws, nombre); };
+    hoja(datos, 'Compras');
+    // Hoja aparte para no duplicar: una reposición devuelve dinero de gastos que ya están en «Compras».
+    hoja(repos.flatMap(r => r.partes.map(x => ({ 'Fecha': r.fecha, 'Folio': r.folio, 'Se repuso a': socioNombre(r.socioId), 'Método': r.metodo, 'Referencia': r.referencia, 'Gasto': x.g.descripcion || x.g.categoria || '', 'Fecha del gasto': String(x.g.fecha_solicitud || '').slice(0, 10), 'Obra': obraDe(x.g)?.codigo_obra || obraDe(x.g)?.nombre_obra || '', 'Total del gasto': num(x.g.monto_neto), 'Repuesto': x.monto }))), 'Reposiciones');
     XLSX.writeFile(wb, `Compras_${hoyISO()}.xlsx`);
   }
 
-  return { render, filas, lista, setTab, buscar, filtro, limpiar, nuevo, rapido, editar, guardar, setDestino, setSocioTipo, onSocio, onObra, onEstatus, calcIVA, catManual, sugerir, aplicarSugerencia, foto, provInput, provPick, provCerrar, provNuevo, cambiarComprobacion, cambiarEstado, reponer, abonoTotal, abonoPreview, guardarAbono, verDe, aprobar, rechazar, _rechazar, pagar, marcarPagado, menu, cerrarMenu, generarOC, pedirFactura, marcarSolicitada, cambiarDestinoLote, _cambiarDestino, revisarClasificacion, aplicarReclasificacion, proveedor, importarXML, exportar, verComprobante, estado, destinoDe, saldo, refrescar, get tab() { return tab; } };
+  return { render, filas, lista, setTab, buscar, filtro, limpiar, nuevo, rapido, editar, guardar, setDestino, setSocioTipo, onSocio, onObra, onEstatus, calcIVA, catManual, sugerir, aplicarSugerencia, foto, provInput, provPick, provCerrar, provNuevo, cambiarComprobacion, cambiarEstado, reponer, abonoTotal, abonoPreview, guardarAbono, verDe, aprobar, rechazar, _rechazar, pagar, marcarPagado, menu, cerrarMenu, generarOC, pedirFactura, marcarSolicitada, cambiarDestinoLote, _cambiarDestino, revisarClasificacion, aplicarReclasificacion, proveedor, importarXML, exportar, verComprobante, verReposicion, reposiciones, estado, destinoDe, saldo, refrescar, get tab() { return tab; } };
 })();

@@ -2820,6 +2820,8 @@ En el tablero de arriba, *Compras de esta obra* cambia con la obra elegida, mien
 
 **Dinero por reponer (caja chica).** Arriba de la lista aparece un bloque ambar con lo que cada persona puso de su bolsa y todavia no se le repone: cuantos gastos son y cuanto suman. Es el conteo que sirve al cierre de obra, cuando se devuelve lo que cada quien adelanto. El nombre filtra la lista a sus gastos (quita el filtro con la palomita de la burbuja *Pago...*), y *Marcar repuesto* pasa de un golpe todos sus gastos pendientes a pagados, previa confirmacion con el total. El bloque desaparece solo cuando no queda nada por reponer.
 
+**Las reposiciones quedan en la lista.** Cada vez que usas *Registrar reposición* (el total o un abono), en las pestañas *De obra* y *Todos* aparece un renglón gris «Reposición a …» con su fecha, folio PP, monto y método, acomodado por fecha entre los gastos. El ojo muestra qué gastos cubrió. Es dinero devuelto, no un gasto nuevo: no se suma a los totales ni a los contadores, y en el Excel sale en una hoja aparte llamada *Reposiciones*. Para corregirla o eliminarla ve a Pagos › Pagos y busca el folio.
+
 **Foto del ticket desde el celular.** Toca **+** y *Gasto con ticket*: se abre la camara, tomas la foto (se comprime antes de subir), capturas el total y la obra, y listo. Sin senal, el gasto y la foto esperan en el telefono y se envian solos al volver la conexion.
 
 ![Gasto con ticket](img/compras-form-movil.png)
