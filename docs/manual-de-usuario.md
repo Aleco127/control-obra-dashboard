@@ -2040,8 +2040,13 @@ Se crea CxC con monto = monto_periodo, estatus = "Pendiente", vencimiento = fech
 | Maquinaria | Textarea | No |
 | Incidentes | Textarea | No (borde rojo) |
 | Observaciones | Textarea | No |
+| Publicar este día en el portal del cliente | Interruptor | No (apagado por omisión) |
+| Resumen para el cliente | Textarea | No (si va vacío se usa Actividades) |
 
 **Opciones de clima:** Soleado, Nublado, Lluvia, Niebla
+
+**Portal del cliente:** sólo los días publicados llegan al Diario del portal, y sólo con fecha, clima, resumen,
+avance descrito y fotos del día (ver 3.17).
 
 **KPIs:** Total trabajadores, conteo de incidentes, promedios semanales
 
@@ -2183,6 +2188,7 @@ Se crea CxC con monto = monto_periodo, estatus = "Pendiente", vencimiento = fech
 | Liga externa | URL | No |
 | Obra | Selector | No |
 | Categoria | Selector | Si |
+| Carpeta | Texto con sugerencias | No |
 | Entrega del programa | Selector | No |
 | Visible para el cliente | Casilla | No |
 | Fecha del documento | Fecha | No |
@@ -2191,6 +2197,8 @@ Se crea CxC con monto = monto_periodo, estatus = "Pendiente", vencimiento = fech
 | Responsable | Auto | Usuario actual |
 
 **Tipos de documento:** Planos, Especificaciones, Permisos, Contratos, Reportes, Otro
+
+**Carpetas para el cliente:** escribe una carpeta en cada documento visible al cliente (por ejemplo «00 Trámites y gestión», «01 Anteproyecto», «02 Proyecto ejecutivo») y el portal se los muestra ordenados así, con la entrega del programa como dato de cada documento. Un número al inicio sólo sirve para ordenar y el cliente no lo ve. El campo sugiere las carpetas que ya usa esa obra. Si ningún documento tiene carpeta, el portal los agrupa por entrega del programa como antes.
 
 **Archivo o liga:** puedes subir el archivo (hasta 25 MB) o pegar una liga de Drive o Dropbox. Si subes
 el archivo, se guarda en un almacen privado y solo se abre con una liga firmada que caduca en 5 minutos.
@@ -2812,6 +2820,10 @@ En el tablero de arriba, *Compras de esta obra* cambia con la obra elegida, mien
 
 **Dinero por reponer (caja chica).** Arriba de la lista aparece un bloque ambar con lo que cada persona puso de su bolsa y todavia no se le repone: cuantos gastos son y cuanto suman. Es el conteo que sirve al cierre de obra, cuando se devuelve lo que cada quien adelanto. El nombre filtra la lista a sus gastos (quita el filtro con la palomita de la burbuja *Pago...*), y *Marcar repuesto* pasa de un golpe todos sus gastos pendientes a pagados, previa confirmacion con el total. El bloque desaparece solo cuando no queda nada por reponer.
 
+**Las reposiciones quedan en la lista.** Cada vez que usas *Registrar reposición* (el total o un abono), en las pestañas *De obra* y *Todos* aparece un renglón gris «Reposición a …» con su fecha, folio PP, monto y método, acomodado por fecha entre los gastos. Es dinero devuelto, no un gasto nuevo: no se suma a los totales ni a los contadores, y en el Excel sale en una hoja aparte llamada *Reposiciones*. El lápiz del renglón abre la reposición para corregirla: fecha, método, referencia y el monto abonado a cada gasto (con 0 ese gasto sale de la reposición y vuelve a quedar por reponer), o *Eliminar reposición* si no se hizo. Ahí mismo se anexa el comprobante (foto o PDF de la transferencia o del recibo firmado), que después se abre desde la columna *Comprobante*. Una reposición ya conciliada con el banco sólo admite cambiar su comprobante.
+
+**Sólo lo que pagó la empresa se marca pagado a mano.** Si en *Quién puso el dinero* está una persona, el gasto queda pendiente y la burbuja de pago no ofrece *Pagado*: se salda únicamente con *Registrar reposición* (el botón de la moneda en su renglón). Así cada peso devuelto queda con folio, fecha y comprobante.
+
 **Foto del ticket desde el celular.** Toca **+** y *Gasto con ticket*: se abre la camara, tomas la foto (se comprime antes de subir), capturas el total y la obra, y listo. Sin senal, el gasto y la foto esperan en el telefono y se envian solos al volver la conexion.
 
 ![Gasto con ticket](img/compras-form-movil.png)
@@ -2915,6 +2927,29 @@ cotizaciones, precios de costo) se queda de tu lado.
 su fecha, cuantos documentos y fotos trae y si ya se entrego, y en el programa de obra cada hito con
 material publicado muestra un boton que lleva a su bloque. Asi el cliente no busca entre una lista larga:
 entra por la fecha de entrega que le interesa.
+
+**Qué ve el cliente de su obra.** Siete secciones: *Inicio* (avance real contra programado a hoy, una frase
+que dice si va al día o cuántos días lleva de atraso o adelanto, la fecha de entrega vigente, el siguiente
+pago, ejecutado contra pagado, cambios al contrato y el último día del diario), *Avance* (el programa por
+partidas, cada actividad con su estado: Terminada, En curso, Atrasada o Próxima, filtros «Esta semana» y
+«Atrasadas», hitos y estimaciones), *Diario*, *Pagos*, *Entregables*, *Fotos* y *Contacto*. El responsable de
+cada actividad sólo se muestra cuando no es tu empresa (por ejemplo «Cliente» o «Municipio»).
+
+**Cambios al contrato.** Las modificaciones que apruebes en la ficha de la obra (extras y deductivas) llegan
+al portal con su número, fecha, descripción y monto, y el contrato que ve el cliente es el **vigente**:
+original + extras − deductivas. Si una modificación trae días adicionales o nueva fecha de entrega, el portal
+muestra la entrega reprogramada. Si el plan de pagos aún no suma el contrato vigente, el cliente ve un aviso
+de que lo vas a actualizar: ajusta la cuenta por cobrar en Pagos para que cuadre.
+
+**Diario de obra.** El cliente sólo lee los días de bitácora que tú **publiques**. En el registro de bitácora
+(y en la bitácora rápida) prende *Publicar este día en el portal del cliente* y escribe el *Resumen para el
+cliente* en sus palabras; si lo dejas vacío se usa «Actividades realizadas». Al cliente le llegan la fecha, el
+clima, ese resumen, el avance descrito y las fotos de ese día. **Nunca** se comparten trabajadores, materiales,
+maquinaria, incidentes, observaciones ni visitantes. En la lista de Bitácora, el icono del ojo publica o retira
+un día sin abrir el registro.
+
+**Qué fotos ve.** Todas las de la obra, salvo las que ocultes con el icono del ojo (en el módulo Fotos o en la
+galería de Programa › Semanas). Una foto oculta no se borra: sólo deja de salir en el portal.
 
 **Si el cliente olvida su contrasena** no hay correo de recuperacion: te lo pide a ti y le generas una
 nueva desde la misma pantalla. Si lo que olvido es el usuario, lo ves en la lista de esa obra.
