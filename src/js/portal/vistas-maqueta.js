@@ -12,7 +12,7 @@
   const E = window.PortalEstado, API = window.PortalAPI, V = (window.PortalVistas = window.PortalVistas || {}), C = window.PortalCalc;
   const { esc, fecha, nombreAct, chipEstado } = window.PortalUI;
   const BASE = (document.currentScript && document.currentScript.src || '').replace(/[^/]*$/, '');   // …/js/portal/
-  const VER = '20261204a';
+  const VER = '20261204a';   // versión de three.js en vendor/
 
   const COLOR = { curso: '#f59e0b', sigue: '#0284c7', atraso: '#dc2626', sel: '#7c3aed', pend: '#94a3b8' };
   const LEYENDA = [['hecho', 'Terminado', '#b9b9b4'], ['curso', 'En curso', COLOR.curso], ['sigue', 'Lo que sigue', COLOR.sigue], ['atraso', 'Atrasado', COLOR.atraso], ['pend', 'Después', '#dbe2ea']];
@@ -168,7 +168,7 @@
       const e = est[i];
       if (e === 'curso' || e === 'sigue' || e === 'atraso') { color = COLOR[e]; op = 1; }
       else if (e === 'pend') { color = COLOR.pend; op = 0.09; }
-      if (sel) { if (sel.has(i)) { color = COLOR.sel; op = 1; } else if (!g.ctx) { op = Math.min(op, e === 'pend' ? 0.05 : 0.14); } else op = Math.min(op, 0.15); }
+      if (sel) { if (sel.has(i)) { color = COLOR.sel; op = 1; } else if (!g.ctx) { op = Math.min(op, 0.05); } else op = Math.min(op, 0.12); }   // muy tenue: las capas traslúcidas se suman y taparían lo elegido
       mat.color.set(color);
       const tr = op < 0.999;
       if (mat.transparent !== tr) { mat.transparent = tr; mat.needsUpdate = true; }
@@ -182,7 +182,7 @@
     const mn = [0, 1, 2].map(i => Math.min.apply(null, gs.map(g => g.bb[0][i]))), mx = [0, 1, 2].map(i => Math.max.apply(null, gs.map(g => g.bb[1][i])));
     const c = v.P((mn[0] + mx[0]) / 2, (mn[1] + mx[1]) / 2, (mn[2] + mx[2]) / 2), tam = Math.max(mx[0] - mn[0], mx[1] - mn[1], mx[2] - mn[2], 3);
     const dir = v.cam.position.clone().sub(v.ctl.target).normalize();
-    v.ctl.target.copy(c); v.cam.position.copy(c).add(dir.multiplyScalar(Math.min(tam * 1.5 + 6, 200)));
+    v.ctl.target.copy(c); v.cam.position.copy(c).add(dir.multiplyScalar(Math.min(Math.max(tam * 1.5 + 6, v.tam * 1.15), 200)));   // nunca dentro del edificio
     v.ctl.update(); v.pedir();
   }
 
@@ -239,6 +239,7 @@
       const acts = k.a.map(id => c.actPorId[id]).filter(Boolean);
       cuerpo = `<p class="mq-desc">${esc(k.d)}</p>`
         + (k.g.length ? '' : '<p class="meta">Este concepto no tiene un elemento dibujado en la maqueta (son trabajos como pruebas, limpieza o piezas pequeñas).</p>')
+        + (k.n === 1 ? '<p class="meta">Este trabajo no está dibujado como una pieza aparte: se resalta el elemento donde se aplica o se instala.</p>' : k.n === 2 ? '<p class="meta">Este trabajo abarca toda la obra.</p>' : '')
         + (acts.length ? '<h3>En el programa de obra</h3>' + acts.map(infoAct).join('') : '<p class="meta">Sin actividad ligada en el programa de obra.</p>');
     } else if (s.tipo === 'a') {
       const a = c.actPorId[s.id]; titulo = a ? a.nombre : ''; sub = 'Actividad del programa';
