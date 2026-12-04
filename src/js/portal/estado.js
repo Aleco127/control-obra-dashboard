@@ -8,18 +8,27 @@
   'use strict';
   const C = window.PortalCalc;
   const SECCIONES = ['inicio', 'avance', 'diario', 'pagos', 'entregables', 'fotos', 'contacto'];
-  const SEC_TITULO = { inicio: 'Inicio', avance: 'Avance', diario: 'Diario', pagos: 'Pagos', entregables: 'Entregables', fotos: 'Fotos', contacto: 'Contacto' };
+  const SEC_TITULO = { inicio: 'Inicio', avance: 'Avance', maqueta: 'Maqueta 3D', diario: 'Diario', pagos: 'Pagos', entregables: 'Entregables', fotos: 'Fotos', contacto: 'Contacto' };
 
   const E = {
     SECCIONES, SEC_TITULO,
     token: new URLSearchParams(location.search).get('t') || '',   // enlace privado de la obra (sólo lectura)
     sesion: localStorage.getItem('portal_sesion') || '',          // sesión de cuenta
+    // Vista previa de la maqueta 3D mientras está en borrador (migración 079): ?previa=<clave de 24 hex>
+    previa: (/^[a-f0-9]{24}$/.exec(new URLSearchParams(location.search).get('previa') || '') || [''])[0],
     usuario: null, obras: [], obraActual: null,
     datos: null,      // respuesta de portal_datos de la obra abierta
     ctx: null,        // todo lo derivado (totales, agrupaciones) calculado una sola vez
     seccion: 'inicio',
     // Secciones cuyo aviso ya se vio en esta sesión (el servidor ya movió ultimo_visto_at al pedir los datos)
     novedadesVistas: new Set(),
+  };
+
+  // La sección «Maqueta 3D» sólo existe si la obra tiene una maqueta publicada (o se abrió con la clave de vista previa)
+  E.ajustarSecciones = function (d) {
+    const i = SECCIONES.indexOf('maqueta'), hay = !!((d && d.modelo) || E.previa);
+    if (hay && i < 0) SECCIONES.splice(SECCIONES.indexOf('avance') + 1, 0, 'maqueta');
+    if (!hay && i >= 0) SECCIONES.splice(i, 1);
   };
 
   E.seccionDeHash = function () {

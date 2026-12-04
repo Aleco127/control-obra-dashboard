@@ -107,6 +107,7 @@
   function menuCuenta() {
     const items = [];
     if (E.ctx.wa) items.push(`<a class="menu-item" href="${E.ctx.wa}" target="_blank" rel="noopener" onclick="cerrarMenuPortal()">Escribir por WhatsApp</a>`);
+    if (E.SECCIONES.includes('maqueta')) items.push(`<button type="button" class="menu-item" onclick="cerrarMenuPortal();irASeccion('diario')">Diario</button>`);
     items.push(`<button type="button" class="menu-item" onclick="cerrarMenuPortal();irASeccion('contacto')">Contacto</button>`);
     if (E.sesion) {
       items.push(`<button type="button" class="menu-item" onclick="cerrarMenuPortal();pantallaPassword(false)">Cambiar contraseña</button>`);

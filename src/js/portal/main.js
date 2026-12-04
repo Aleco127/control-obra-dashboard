@@ -96,6 +96,7 @@
   /* ---------- Marco y despacho ---------- */
   function pintarObra(d) {
     E.datos = d;
+    E.ajustarSecciones(d);
     E.ctx = E.prepararCtx(d);
     E.seccion = E.seccionDeHash();
     const e = E.ctx.e, o = E.ctx.o, sesion = E.sesion, usuario = E.usuario;
@@ -132,7 +133,7 @@
 
   // Barra del cliente con NavShell (US-618 escritorio, US-619 móvil). El menú de píldoras queda como respaldo
   // si el componente no cargó (el portal no debe quedarse sin navegación por un archivo que falte).
-  const SEC_ICONO = { inicio: 'inicio', avance: 'avance', diario: 'diario', pagos: 'pagos', entregables: 'entregables', fotos: 'fotos', contacto: 'contacto' };
+  const SEC_ICONO = { inicio: 'inicio', avance: 'avance', maqueta: 'maqueta', diario: 'diario', pagos: 'pagos', entregables: 'entregables', fotos: 'fotos', contacto: 'contacto' };
   function avisoDeSeccion(s) {
     const n = E.novedades();
     if (E.novedadesVistas.has(s)) return {};
@@ -159,7 +160,8 @@
       marca: { nombre: e.nombre || 'Tu obra', sub: (E.sesion && E.usuario) ? E.usuario.nombre : 'Avance de tu obra', logo: e.logo_iso_url || e.logo_url || '' },
       grupos, activo: E.seccion, acciones,
       onItem: "irASeccion('{k}')",
-      inferior: { items: ['inicio', 'avance', 'diario', 'pagos', 'fotos'] },
+      // con maqueta, la barra inferior la muestra en lugar del diario (que queda en el menú de la cuenta)
+      inferior: { items: SECCIONES.includes('maqueta') ? ['inicio', 'avance', 'maqueta', 'pagos', 'fotos'] : ['inicio', 'avance', 'diario', 'pagos', 'fotos'] },
     };
   }
   function pintarNavSecciones() {

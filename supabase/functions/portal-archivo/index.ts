@@ -34,11 +34,26 @@ async function obrasPermitidas(b: { token?: string; sesion?: string }): Promise<
 Deno.serve(async (req: Request) => {
   if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
   if (req.method !== "POST") return json({ error: "Método no permitido" }, 405);
-  let b: { token?: string; sesion?: string; cfdi_id?: number; documento_id?: number; tipo?: string; fotos?: boolean; obra_id?: number } = {};
+  let b: { token?: string; sesion?: string; cfdi_id?: number; documento_id?: number; tipo?: string; fotos?: boolean; obra_id?: number; modelo?: boolean; previa?: string } = {};
   try { b = await req.json(); } catch { return json({ error: "JSON inválido" }, 400); }
 
   const obras = await obrasPermitidas(b);
   if (!obras || !obras.length) return json({ error: "Enlace inválido" }, 403);
+
+  // Maqueta 3D de la obra (migración 079): un archivo .mq3d en el bucket documentos, con enlace firmado de 1 h.
+  // En borrador sólo se entrega con la clave de vista previa; publicada, a cualquiera con acceso a la obra.
+  if (b.modelo) {
+    const obraId = Number(b.obra_id);
+    if (!obras.includes(obraId)) return json({ error: "Obra no encontrada" }, 404);
+    const { data: m } = await admin.schema("control_obra").from("obra_modelos")
+      .select("id,nombre,archivo_path,estado,clave_previa,updated_at").eq("obra_id", obraId).maybeSingle();
+    if (!m) return json({ error: "Esta obra todavía no tiene maqueta" }, 404);
+    const previa = String(b.previa ?? "");
+    if (m.estado !== "publicado" && !(/^[a-f0-9]{24}$/.test(previa) && previa === m.clave_previa)) return json({ error: "Esta obra todavía no tiene maqueta" }, 404);
+    const { data, error } = await admin.storage.from("documentos").createSignedUrl(m.archivo_path as string, 3600);
+    if (error || !data?.signedUrl) return json({ error: "Archivo no disponible" }, 404);
+    return json({ url: data.signedUrl, nombre: m.nombre, actualizado: m.updated_at, borrador: m.estado !== "publicado" });
+  }
 
   // Fotos de la obra: el bucket es privado, así que el portal pide aquí los enlaces firmados (6 h) de las fotos publicadas.
   if (b.fotos) {
